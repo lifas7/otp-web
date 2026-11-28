@@ -1,18 +1,17 @@
 # language: Python 3, file: app.py, runtime: Flask 3
 import re, os, sqlite3, requests, hashlib, json
 from datetime import datetime, date, timezone, timedelta
-from flask import Flask, render_template, request, session, redirect, url_for, abort
+from flask import Flask, render_template, request, session, redirect, url_for, flash
 
 # ========= CONFIG =========
-BASE       = "https://api.tsoftedge.com/api/v1"
 API_TOKEN  = "57786|5Q7RcOMfGEjJ914GDTsiYt1UxFsNUcADaBrJclNZed1c29c7"
+BASE       = "https://api.tsoftedge.com/api/v1"
 CHANNEL    = "https://t.me/r77cr"
 ADMIN_TG   = "lifas_py"
-DAILY_FREE = 3
-DB_FILE    = "otp.db"
-SECRET     = os.environ.get("SECRET", "super_secret_key_123456_otp_web")
+SITE_NAME  = "LiFAS"
+DB         = "otp.db"
+SECRET     = os.environ.get("SECRET", "super_secret_key_123456_lifas")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "admin123")
-DATABASE_URL = os.environ.get("DATABASE_URL") # Railway يضيف هذا المتغير تلقائياً عند إضافة قاعدة بيانات
 # ==========================
 
 HEADERS = {
@@ -24,12 +23,12 @@ HEADERS = {
 
 app = Flask(__name__)
 app.secret_key = SECRET
-app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30) # جلسة 30 يوم
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)
 
-# ========= OTP (TSOFTEDGE REGISTER) =========
+# ========= OTP =========
 def send_registration_otp(email):
     url = f"{BASE}/auth/register/send-otp"
-    payload = {"email": email, "full_name": "OTP User"}
+    payload = {"email": email, "full_name": "LiFAS User"}
     headers = {
         'User-Agent': "okhttp/5.5.0",
         'Accept': "application/json",
@@ -50,7 +49,7 @@ def verify_registration(email, otp_code, password):
         "country": "Iraq",
         "device_name": "android-app",
         "email": email,
-        "full_name": "OTP User",
+        "full_name": "LiFAS User",
         "otp": otp_code,
         "password": password,
         "password_confirmation": password
@@ -69,50 +68,25 @@ def verify_registration(email, otp_code, password):
     except:
         return False
 
-# ========= DB SETUP (PostgreSQL or SQLite) =========
+# ========= DB =========
 def db():
-    if DATABASE_URL:
-        import psycopg2
-        from psycopg2.extras import RealDictCursor
-        conn = psycopg2.connect(DATABASE_URL, sslmode='require')
-        conn.cursor_factory = RealDictCursor
-        return conn
-    else:
-        c = sqlite3.connect(DB_FILE, check_same_thread=False)
-        c.row_factory = sqlite3.Row
-        return c
+    c = sqlite3.connect(DB, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
 
 def init_db():
     c = db()
-    cur = c.cursor()
-    
-    # جملة الإنشاء تختلف بين Postgres و SQLite
-    if DATABASE_URL:
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id SERIAL PRIMARY KEY,
-            name TEXT,
-            email TEXT UNIQUE,
-            password TEXT,
-            is_verified INTEGER DEFAULT 0,
-            daily_date TEXT,
-            daily_count INTEGER DEFAULT 0,
-            created_at TEXT
-        );
-        """)
-    else:
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            email TEXT UNIQUE,
-            password TEXT,
-            is_verified INTEGER DEFAULT 0,
-            daily_date TEXT,
-            daily_count INTEGER DEFAULT 0,
-            created_at TEXT
-        );
-        """)
+    c.executescript("""
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        email TEXT UNIQUE,
+        password TEXT,
+        is_verified INTEGER DEFAULT 0,
+        created_at TEXT,
+        last_request_time TEXT
+    );
+    """)
     c.commit(); c.close()
 
 def hash_pw(pw):
@@ -122,44 +96,29 @@ def get_user():
     if "user_id" not in session:
         return None
     c = db()
-    cur = c.cursor()
-    cur.execute("SELECT * FROM users WHERE id=%s" if DATABASE_URL else "SELECT * FROM users WHERE id=?", 
-                (session["user_id"],))
-    row = cur.fetchone()
+    row = c.execute("SELECT * FROM users WHERE id=?", (session["user_id"],)).fetchone()
     c.close()
     return row
 
-def daily_info(user_id):
+# ========= تأخير زمني بسيط (مو حد يومي) =========
+def check_cooldown(user_id):
+    """يرجع (allowed, seconds_left)"""
     c = db()
-    cur = c.cursor()
-    cur.execute("SELECT * FROM users WHERE id=%s" if DATABASE_URL else "SELECT * FROM users WHERE id=?", 
-                (user_id,))
-    row = cur.fetchone()
-    today = date.today().isoformat()
+    row = c.execute("SELECT last_request_time FROM users WHERE id=?", (user_id,)).fetchone()
+    now = datetime.now(timezone.utc)
     
-    if row["daily_date"] != today:
-        cur.execute("UPDATE users SET daily_date=%s, daily_count=0 WHERE id=%s" if DATABASE_URL 
-                    else "UPDATE users SET daily_date=?, daily_count=0 WHERE id=?", 
-                    (today, user_id))
-        c.commit()
-        used = 0
-    else:
-        used = row["daily_count"]
-    c.close()
-    return used, DAILY_FREE, used >= DAILY_FREE
-
-def consume(user_id):
-    used, mx, blocked = daily_info(user_id)
-    if blocked: return False
-    c = db()
-    cur = c.cursor()
-    cur.execute("UPDATE users SET daily_count=daily_count+1 WHERE id=%s" if DATABASE_URL 
-                else "UPDATE users SET daily_count=daily_count+1 WHERE id=?", 
-                (user_id,))
+    if row["last_request_time"]:
+        last = datetime.fromisoformat(row["last_request_time"])
+        diff = (now - last).total_seconds()
+        if diff < 3.0:
+            c.close()
+            return False, int(3.0 - diff) + 1
+    
+    c.execute("UPDATE users SET last_request_time=? WHERE id=?", (now.isoformat(), user_id))
     c.commit(); c.close()
-    return True
+    return True, 0
 
-# ========= API SMS =========
+# ========= API =========
 def api_numbers(page=1, country="United States"):
     r = requests.get(f"{BASE}/public-numbers", params={"country_name": country, "per_page": "50", "page": str(page)}, headers=HEADERS, timeout=15)
     r.raise_for_status(); return r.json()
@@ -168,6 +127,7 @@ def api_messages(num_id, page=1):
     r = requests.get(f"{BASE}/public-numbers/{num_id}/messages", params={"per_page": "50", "page": str(page)}, headers=HEADERS, timeout=15)
     r.raise_for_status(); return r.json()
 
+# ========= OTP EXTRACT =========
 CODE_PATS = (r'code\s*(?:is|:)\s*(\d{4,8})', r'pin\s*[:]\s*(\d{4,8})', r'passcode[^\d]{0,20}(\d{4,8})', r'\b(\d{4,8})\b')
 SKIP = ("reply stop","opt out","aws4_request","x-amz-","do not reply","unsubscribe","msg&data","msg & data")
 
@@ -186,9 +146,7 @@ def login():
         email = request.form.get("email", "").strip().lower()
         pw = request.form.get("password", "")
         c = db()
-        cur = c.cursor()
-        cur.execute("SELECT * FROM users WHERE email=%s" if DATABASE_URL else "SELECT * FROM users WHERE email=?", (email,))
-        row = cur.fetchone()
+        row = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         c.close()
         if row and row["password"] == hash_pw(pw):
             if row["is_verified"] == 0:
@@ -199,8 +157,8 @@ def login():
             session.permanent = True
             session["user_id"] = row["id"]
             return redirect(url_for("index"))
-        return render_template("login.html", error="الإيميل أو الباسورد غلط", mode="login")
-    return render_template("login.html", mode="login")
+        return render_template("login.html", error="الإيميل أو الباسورد غلط", mode="login", site_name=SITE_NAME)
+    return render_template("login.html", mode="login", site_name=SITE_NAME)
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -210,21 +168,17 @@ def register():
         pw = request.form.get("password", "")
         
         if not re.search(r"[A-Z]", pw) or not re.search(r"\d", pw) or not re.search(r"[^a-zA-Z0-9]", pw) or len(pw) < 6:
-            return render_template("login.html", error="الباسورد يجب أن يكون 6 أحرف عالأقل، ويحتوي على حرف كبير، رقم، ورمز خاص.", mode="register")
+            return render_template("login.html", error="الباسورد يجب أن يكون 6 أحرف عالأقل، ويحتوي على حرف كبير، رقم، ورمز خاص.", mode="register", site_name=SITE_NAME)
 
         c = db()
-        cur = c.cursor()
-        cur.execute("SELECT * FROM users WHERE email=%s" if DATABASE_URL else "SELECT * FROM users WHERE email=?", (email,))
-        row = cur.fetchone()
+        row = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         
         if row:
             if row["is_verified"] == 1:
                 c.close()
-                return render_template("login.html", error="هذا الإيميل مسجل ومفعل مسبقاً، يرجى تسجيل الدخول.", mode="register")
+                return render_template("login.html", error="هذا الإيميل مسجل مسبقاً، يرجى تسجيل الدخول.", mode="register", site_name=SITE_NAME)
             else:
-                cur.execute("UPDATE users SET name=%s, password=%s WHERE email=%s" if DATABASE_URL 
-                            else "UPDATE users SET name=?, password=? WHERE email=?", 
-                            (name, hash_pw(pw), email))
+                c.execute("UPDATE users SET name=?, password=? WHERE email=?", (name, hash_pw(pw), email))
                 c.commit()
                 send_registration_otp(email)
                 session["verify_email"] = email
@@ -232,20 +186,18 @@ def register():
                 return redirect(url_for("verify"))
         
         try:
-            cur.execute("INSERT INTO users (name, email, password, created_at) VALUES (%s, %s, %s, %s)" if DATABASE_URL 
-                        else "INSERT INTO users (name, email, password, created_at) VALUES (?, ?, ?, ?)",
+            c.execute("INSERT INTO users (name, email, password, created_at) VALUES (?,?,?,?)",
                       (name, email, hash_pw(pw), datetime.now(timezone.utc).isoformat()))
             c.commit()
-            
             send_registration_otp(email)
             session["verify_email"] = email
             return redirect(url_for("verify"))
         except Exception:
             c.rollback()
-            return render_template("login.html", error="حدث خطأ، الإيميل قد يكون مسجلاً.", mode="register")
+            return render_template("login.html", error="حدث خطأ، الإيميل قد يكون مسجلاً.", mode="register", site_name=SITE_NAME)
         finally:
             c.close()
-    return render_template("login.html", mode="register")
+    return render_template("login.html", mode="register", site_name=SITE_NAME)
 
 @app.route("/verify", methods=["GET", "POST"])
 def verify():
@@ -256,12 +208,10 @@ def verify():
         code = request.form.get("code", "").strip()
         
         c = db()
-        cur = c.cursor()
-        cur.execute("SELECT * FROM users WHERE email=%s" if DATABASE_URL else "SELECT * FROM users WHERE email=?", (email,))
-        row = cur.fetchone()
+        row = c.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         
         if verify_registration(email, code, "Aa12345678@"):
-            cur.execute("UPDATE users SET is_verified=1 WHERE email=%s" if DATABASE_URL else "UPDATE users SET is_verified=1 WHERE email=?", (email,))
+            c.execute("UPDATE users SET is_verified=1 WHERE email=?", (email,))
             c.commit()
             session.pop("verify_email", None)
             session.permanent = True
@@ -270,9 +220,9 @@ def verify():
             return redirect(url_for("index"))
         else:
             c.close()
-            return render_template("login.html", error="كود التحقق غلط أو منتهي.", mode="verify", email=email)
+            return render_template("login.html", error="كود التحقق غلط أو منتهي.", mode="verify", email=email, site_name=SITE_NAME)
             
-    return render_template("login.html", mode="verify", email=email)
+    return render_template("login.html", mode="verify", email=email, site_name=SITE_NAME)
 
 @app.route("/resend-otp")
 def resend_otp():
@@ -294,20 +244,26 @@ def index():
     if u["is_verified"] == 0: 
         session["verify_email"] = u["email"]
         return redirect(url_for("verify"))
-    return render_template("index.html", user=u)
+    return render_template("index.html", user=u, site_name=SITE_NAME)
 
 @app.route("/numbers")
 def numbers():
     u = get_user()
     if not u: return redirect(url_for("login"))
     page = int(request.args.get("page", 1))
-    used, mx, blocked = daily_info(u["id"])
+    
+    # تأخير بسيط بين الطلبات (3 ثواني)
+    allowed, wait_sec = check_cooldown(u["id"])
+    if not allowed:
+        return render_template("numbers.html", error=f"انتظر {wait_sec} ثانية قبل الطلب التالي.", rows=[], page=page, last=1, total=0, admin=ADMIN_TG, user=u, site_name=SITE_NAME)
+    
     try:
         j = api_numbers(page=page)
     except Exception as e:
-        return render_template("numbers.html", error=str(e), rows=[], page=page, last=1, total=0, used=used, mx=mx, blocked=blocked, admin=ADMIN_TG, user=u)
+        return render_template("numbers.html", error=str(e), rows=[], page=page, last=1, total=0, admin=ADMIN_TG, user=u, site_name=SITE_NAME)
+    
     rows = j.get("data", [])[:10]
-    return render_template("numbers.html", rows=rows, page=page, last=j.get("meta", {}).get("last_page", 1), total=j.get("meta", {}).get("total", 0), used=used, mx=mx, blocked=blocked, admin=ADMIN_TG, error=None, user=u)
+    return render_template("numbers.html", rows=rows, page=page, last=j.get("meta", {}).get("last_page", 1), total=j.get("meta", {}).get("total", 0), admin=ADMIN_TG, error=None, user=u, site_name=SITE_NAME)
 
 @app.route("/messages/<int:num_id>")
 def messages(num_id):
@@ -315,27 +271,17 @@ def messages(num_id):
     if not u: return redirect(url_for("login"))
     page = int(request.args.get("page", 1))
     phone = request.args.get("phone", "")
-    is_refresh = request.args.get("refresh", "0") == "1"
     
-    if not is_refresh:
-        if not consume(u["id"]):
-            return render_template("messages.html", blocked=True, phone=phone, mx=DAILY_FREE, admin=ADMIN_TG, channel=CHANNEL, rows=[], page=1, last=1, total=0, error=None, user=u)
-    else:
-        used, mx, blocked = daily_info(u["id"])
-        if blocked:
-            return render_template("messages.html", blocked=True, phone=phone, mx=DAILY_FREE, admin=ADMIN_TG, channel=CHANNEL, rows=[], page=1, last=1, total=0, error=None, user=u)
-
     try:
         j = api_messages(num_id, page=page)
     except Exception as e:
-        return render_template("messages.html", error=str(e), phone=phone, blocked=False, mx=DAILY_FREE, admin=ADMIN_TG, channel=CHANNEL, rows=[], page=page, last=1, total=0, num_id=num_id, user=u)
+        return render_template("messages.html", error=str(e), phone=phone, rows=[], page=page, last=1, total=0, admin=ADMIN_TG, channel=CHANNEL, num_id=num_id, user=u, site_name=SITE_NAME)
 
     msgs = [{"body": m["body"], "otp": extract_otp(m["body"]), "time": m["received_at"]} for m in j.get("data", [])[:20]]
-    used, mx, _ = daily_info(u["id"])
     
-    return render_template("messages.html", blocked=False, error=None, phone=phone, rows=msgs, page=page, last=j.get("meta", {}).get("last_page", 1), total=j.get("meta", {}).get("total", 0), used=used, mx=mx, admin=ADMIN_TG, channel=CHANNEL, num_id=num_id, user=u)
+    return render_template("messages.html", error=None, phone=phone, rows=msgs, page=page, last=j.get("meta", {}).get("last_page", 1), total=j.get("meta", {}).get("total", 0), admin=ADMIN_TG, channel=CHANNEL, num_id=num_id, user=u, site_name=SITE_NAME)
 
-# ========= ADMIN ROUTE =========
+# ========= ADMIN =========
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
     if request.method == "POST":
@@ -343,19 +289,16 @@ def admin():
         if pw == ADMIN_PASS:
             session["is_admin"] = True
     if not session.get("is_admin"):
-        return '''
+        return f'''
         <body style="background:#0d1117;color:white;font-family:sans-serif;text-align:center;padding:50px;">
-        <h2>Admin Login</h2>
+        <h2>{SITE_NAME} Admin Login</h2>
         <form method="POST"><input type="password" name="pw" placeholder="Password" style="padding:10px;border-radius:5px;border:none;"><button type="submit" style="padding:10px 20px;background:#0891b2;color:white;border:none;border-radius:5px;cursor:pointer;">Enter</button></form>
         </body>'''
     c = db()
-    cur = c.cursor()
-    cur.execute("SELECT * FROM users ORDER BY id DESC")
-    users = cur.fetchall()
+    users = c.execute("SELECT * FROM users ORDER BY id DESC").fetchall()
     c.close()
-    return render_template("admin.html", users=users)
+    return render_template("admin.html", users=users, site_name=SITE_NAME)
 
-# ========= INIT & RUN =========
 application = app
 init_db()
 
