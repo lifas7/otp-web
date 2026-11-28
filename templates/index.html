@@ -1,34 +1,33 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="text-center py-16">
-  <div class="text-6xl mb-6">📱</div>
-  <h1 class="text-3xl md:text-4xl font-bold mb-3">
-    {{ 'مرحباً بك في OTP Browser' if lang=='ar' else 'Welcome to OTP Browser' }}
+<div class="text-center py-12">
+  <div class="text-7xl mb-6 animate-pulse">🔥</div>
+  <h1 class="text-4xl md:text-5xl font-extrabold mb-4 text-white">
+    أهلاً بك في <span class="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">{{ site_name }}</span>
   </h1>
-  <p class="text-slate-400 mb-8 max-w-xl mx-auto">
-    {{ 'اختر رقماً أمريكياً لعرض رسائله واستخراج أكواد OTP — 3 أرقام مجاناً يومياً.' if lang=='ar'
-       else 'Browse US numbers, read their SMS, extract OTP codes — 3 free numbers per day.' }}
+  <p class="text-slate-400 mb-10 max-w-xl mx-auto text-lg leading-relaxed">
+    المنصة الأسرع والأولى لاستقبال رسائل التحقق الأمريكية. اختر الرقم، انسخ الكود، وابدأ فوراً. مجاني وبدون حدود!
   </p>
   <a href="{{ url_for('numbers') }}"
-     class="inline-block px-8 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 font-semibold transition shadow-lg shadow-cyan-500/30">
-    {{ 'ابدأ الآن' if lang=='ar' else 'Get started' }} →
+     class="inline-block px-12 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xl font-bold transition-all shadow-[0_0_30px_rgba(6,182,212,0.5)] hover:shadow-[0_0_40px_rgba(6,182,212,0.7)] transform hover:-translate-y-1">
+    ابدأ الآن 🚀
   </a>
 
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-16 text-start">
-    <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800">
-      <div class="text-3xl mb-2">🇺🇸</div>
-      <h3 class="font-bold mb-1">{{ 'أمريكا مجاناً' if lang=='ar' else 'USA free' }}</h3>
-      <p class="text-sm text-slate-400">{{ '3 أرقام/يوم' if lang=='ar' else '3 numbers/day' }}</p>
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mt-20 text-start">
+    <div class="p-6 rounded-2xl bg-[#161b22] border border-slate-800 hover:border-cyan-500/50 transition duration-300">
+      <div class="text-4xl mb-4">🇺🇸</div>
+      <h3 class="font-bold text-lg mb-2 text-white">أمريكا مجاناً</h3>
+      <p class="text-sm text-slate-400">بدون حد يومي</p>
     </div>
-    <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800">
-      <div class="text-3xl mb-2">💎</div>
-      <h3 class="font-bold mb-1">Premium</h3>
-      <p class="text-sm text-slate-400">{{ 'دول أخرى' if lang=='ar' else 'Other countries' }}</p>
+    <div class="p-6 rounded-2xl bg-[#161b22] border border-slate-800 hover:border-purple-500/50 transition duration-300">
+      <div class="text-4xl mb-4">💎</div>
+      <h3 class="font-bold text-lg mb-2 text-white">Premium</h3>
+      <p class="text-sm text-slate-400">دول أخرى متاحة</p>
     </div>
-    <div class="p-5 rounded-2xl bg-slate-900 border border-slate-800">
-      <div class="text-3xl mb-2">⚡</div>
-      <h3 class="font-bold mb-1">OTP</h3>
-      <p class="text-sm text-slate-400">{{ 'استخراج تلقائي' if lang=='ar' else 'Auto-extract' }}</p>
+    <div class="p-6 rounded-2xl bg-[#161b22] border border-slate-800 hover:border-green-500/50 transition duration-300">
+      <div class="text-4xl mb-4">⚡</div>
+      <h3 class="font-bold text-lg mb-2 text-white">OTP</h3>
+      <p class="text-sm text-slate-400">استخراج تلقائي</p>
     </div>
   </div>
 </div>
