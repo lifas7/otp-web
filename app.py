@@ -1,7 +1,8 @@
 # language: Python 3, file: app.py, runtime: Flask 3
-# pip install quickreq
-import re, os, sqlite3, hashlib, json
-import quickreq
+# pip install fake-useragent requests
+import re, os, sqlite3, hashlib, json, uuid, random
+import requests
+from fake_useragent import UserAgent
 from datetime import datetime, date, timezone, timedelta
 from flask import Flask, render_template, request, session, redirect, url_for, flash
 
@@ -16,32 +17,32 @@ SECRET     = os.environ.get("SECRET", "super_secret_key_123456_lifas")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "admin123")
 # ==========================
 
-HEADERS = {
-    "User-Agent": "okhttp/5.5.0",
-    "Accept": "application/json",
-    "x-security-upgrade-capable": "1",
-    "authorization": f"Bearer {API_TOKEN}",
-}
-
 app = Flask(__name__)
 app.secret_key = SECRET
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)
+
+# ========= مكتبة توليد اليوزر اجنت =========
+ua = UserAgent()
+device_id = str(uuid.uuid4())
+
+def get_random_headers():
+    return {
+        "User-Agent": ua.random, # يوزر اجنت عشوائي في كل طلب
+        "Accept": "application/json",
+        "x-security-upgrade-capable": "1",
+        "authorization": f"Bearer {API_TOKEN}",
+        "x-device-id": device_id,
+        "x-request-id": str(uuid.uuid4()),
+    }
 
 # ========= OTP =========
 def send_registration_otp(email):
     url = f"{BASE}/auth/register/send-otp"
     payload = {"email": email, "full_name": "LiFAS User"}
-    headers = {
-        'User-Agent': "okhttp/5.5.0",
-        'Accept': "application/json",
-        'Accept-Encoding': "gzip",
-        'accept-language': "en",
-        'x-security-upgrade-capable': "1",
-        'content-type': "application/json; charset=UTF-8"
-    }
+    headers = get_random_headers()
+    headers['Content-Type'] = "application/json; charset=UTF-8"
     try:
-        client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
-        r = client.post(url, data=json.dumps(payload), headers=headers)
+        r = requests.post(url, data=json.dumps(payload), headers=headers, timeout=15)
         return r.status_code in (200, 201)
     except:
         return False
@@ -57,17 +58,10 @@ def verify_registration(email, otp_code, password):
         "password": password,
         "password_confirmation": password
     }
-    headers = {
-        'User-Agent': "okhttp/5.5.0",
-        'Accept': "application/json",
-        'Accept-Encoding': "gzip",
-        'accept-language': "en",
-        'x-security-upgrade-capable': "1",
-        'content-type': "application/json; charset=UTF-8"
-    }
+    headers = get_random_headers()
+    headers['Content-Type'] = "application/json; charset=UTF-8"
     try:
-        client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
-        r = client.post(url, data=json.dumps(payload), headers=headers)
+        r = requests.post(url, data=json.dumps(payload), headers=headers, timeout=15)
         return r.status_code in (200, 201)
     except:
         return False
@@ -121,17 +115,17 @@ def check_cooldown(user_id):
     c.commit(); c.close()
     return True, 0
 
-# ========= API (quickreq) =========
+# ========= API (باستخدام UserAgent + Device ID) =========
 def api_numbers(page=1, country="United States"):
-    client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
-    r = client.get(f"{BASE}/public-numbers", params={"country_name": country, "per_page": "50", "page": str(page)}, headers=HEADERS)
+    headers = get_random_headers()
+    r = requests.get(f"{BASE}/public-numbers", params={"country_name": country, "per_page": "50", "page": str(page)}, headers=headers, timeout=15)
     if r.status_code != 200:
         raise Exception(f"HTTP {r.status_code}: {r.text[:100]}")
     return r.json()
 
 def api_messages(num_id, page=1):
-    client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
-    r = client.get(f"{BASE}/public-numbers/{num_id}/messages", params={"per_page": "50", "page": str(page)}, headers=HEADERS)
+    headers = get_random_headers()
+    r = requests.get(f"{BASE}/public-numbers/{num_id}/messages", params={"per_page": "50", "page": str(page)}, headers=headers, timeout=15)
     if r.status_code != 200:
         raise Exception(f"HTTP {r.status_code}: {r.text[:100]}")
     return r.json()
