@@ -1,5 +1,7 @@
 # language: Python 3, file: app.py, runtime: Flask 3
-import re, os, sqlite3, requests, hashlib, json
+# pip install quickreq
+import re, os, sqlite3, hashlib, json
+import quickreq
 from datetime import datetime, date, timezone, timedelta
 from flask import Flask, render_template, request, session, redirect, url_for, flash
 
@@ -38,7 +40,8 @@ def send_registration_otp(email):
         'content-type': "application/json; charset=UTF-8"
     }
     try:
-        r = requests.post(url, data=json.dumps(payload), headers=headers, timeout=15)
+        client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
+        r = client.post(url, data=json.dumps(payload), headers=headers)
         return r.status_code in (200, 201)
     except:
         return False
@@ -63,7 +66,8 @@ def verify_registration(email, otp_code, password):
         'content-type': "application/json; charset=UTF-8"
     }
     try:
-        r = requests.post(url, data=json.dumps(payload), headers=headers, timeout=15)
+        client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
+        r = client.post(url, data=json.dumps(payload), headers=headers)
         return r.status_code in (200, 201)
     except:
         return False
@@ -100,9 +104,8 @@ def get_user():
     c.close()
     return row
 
-# ========= تأخير زمني بسيط (مو حد يومي) =========
+# ========= تأخير زمني بسيط =========
 def check_cooldown(user_id):
-    """يرجع (allowed, seconds_left)"""
     c = db()
     row = c.execute("SELECT last_request_time FROM users WHERE id=?", (user_id,)).fetchone()
     now = datetime.now(timezone.utc)
@@ -118,14 +121,20 @@ def check_cooldown(user_id):
     c.commit(); c.close()
     return True, 0
 
-# ========= API =========
+# ========= API (quickreq) =========
 def api_numbers(page=1, country="United States"):
-    r = requests.get(f"{BASE}/public-numbers", params={"country_name": country, "per_page": "50", "page": str(page)}, headers=HEADERS, timeout=15)
-    r.raise_for_status(); return r.json()
+    client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
+    r = client.get(f"{BASE}/public-numbers", params={"country_name": country, "per_page": "50", "page": str(page)}, headers=HEADERS)
+    if r.status_code != 200:
+        raise Exception(f"HTTP {r.status_code}: {r.text[:100]}")
+    return r.json()
 
 def api_messages(num_id, page=1):
-    r = requests.get(f"{BASE}/public-numbers/{num_id}/messages", params={"per_page": "50", "page": str(page)}, headers=HEADERS, timeout=15)
-    r.raise_for_status(); return r.json()
+    client = quickreq.Client(http3=True, tls_version="1.3", timeout=15)
+    r = client.get(f"{BASE}/public-numbers/{num_id}/messages", params={"per_page": "50", "page": str(page)}, headers=HEADERS)
+    if r.status_code != 200:
+        raise Exception(f"HTTP {r.status_code}: {r.text[:100]}")
+    return r.json()
 
 # ========= OTP EXTRACT =========
 CODE_PATS = (r'code\s*(?:is|:)\s*(\d{4,8})', r'pin\s*[:]\s*(\d{4,8})', r'passcode[^\d]{0,20}(\d{4,8})', r'\b(\d{4,8})\b')
@@ -252,7 +261,6 @@ def numbers():
     if not u: return redirect(url_for("login"))
     page = int(request.args.get("page", 1))
     
-    # تأخير بسيط بين الطلبات (3 ثواني)
     allowed, wait_sec = check_cooldown(u["id"])
     if not allowed:
         return render_template("numbers.html", error=f"انتظر {wait_sec} ثانية قبل الطلب التالي.", rows=[], page=page, last=1, total=0, admin=ADMIN_TG, user=u, site_name=SITE_NAME)
